@@ -17,7 +17,7 @@ const connection = mysql.createConnection({
     host: 'c237-loosee-mysql.mysql.database.azure.com',
     user: 'c237_015',
     password: 'c237015@2026!',
-    database: 'c237_015_team2',
+    database: 'c237_015_team2ca2',
     ssl: {
         rejectUnauthorized: true
     }
@@ -341,10 +341,10 @@ app.post(
                         email,
                         password,
                         address,
-                        contact,
+                        contact_number,
                         role
                     )
-                    VALUES (?, ?, SHA1(?), ?, ?, ?)
+                    VALUES (?, ?, SHA2(?,256), ?, ?, ?)
                 `;
 
                 const values = [
