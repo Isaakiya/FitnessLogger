@@ -15,25 +15,7 @@
 
 <body class="bg-light">
 
-    <nav class="navbar navbar-dark bg-dark">
-        <div class="container">
-
-            <a class="navbar-brand" href="/workouts">
-                Workout Logger
-            </a>
-
-            <div>
-                <a href="/workouts" class="btn btn-outline-light me-2">
-                    Workout History
-                </a>
-
-                <a href="/logout" class="btn btn-outline-danger">
-                    Logout
-                </a>
-            </div>
-
-        </div>
-    </nav>
+    <%- include('partial/navbar') %>
 
     <main class="container mt-5">
 
@@ -178,7 +160,7 @@
                                 </button>
 
                                 <a
-                                    href="/workouts"
+                                    href="/workoutshistory"
                                     class="btn btn-secondary w-100"
                                 >
                                     Cancel

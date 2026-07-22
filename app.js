@@ -6,8 +6,75 @@ const express = require('express');
 const mysql = require('mysql2');
 const session = require('express-session');
 const flash = require('connect-flash');
+const crypto = require('crypto');
 
 const app = express();
+
+// =========================
+// Isaac - Workout Statistics
+// =========================
+
+function formatDurationDisplay(totalMinutes) {
+    const minutes = Number(totalMinutes);
+
+    if (!Number.isFinite(minutes) || minutes <= 0) {
+        return '0 min';
+    }
+
+    const hours = Math.floor(minutes / 60);
+    const remainingMinutes = Math.round(minutes % 60);
+
+    if (hours > 0 && remainingMinutes > 0) {
+        return `${hours} h ${remainingMinutes} min`;
+    }
+
+    if (hours > 0) {
+        return `${hours} h`;
+    }
+
+    return `${remainingMinutes} min`;
+}
+
+function getWorkoutSummary(workouts) {
+    const totalWorkouts = workouts.length;
+    const totalDurationMinutes = workouts.reduce((sum, workout) => {
+        const duration = Number(workout.duration);
+        return sum + (Number.isFinite(duration) ? duration : 0);
+    }, 0);
+
+    const totalWeightLifted = workouts.reduce((sum, workout) => {
+        const sets = Number(workout.sets);
+        const repetitions = Number(workout.repetitions);
+        const weight = Number(workout.weight);
+
+        const validSets = Number.isFinite(sets) ? sets : 0;
+        const validReps = Number.isFinite(repetitions) ? repetitions : 0;
+        const validWeight = Number.isFinite(weight) ? weight : 0;
+
+        return sum + validSets * validReps * validWeight;
+    }, 0);
+
+    const totalHoursTrained = Number((totalDurationMinutes / 60).toFixed(2));
+    const averageWorkoutDuration = totalWorkouts > 0
+        ? Number((totalDurationMinutes / totalWorkouts).toFixed(2))
+        : 0;
+
+    const heaviestLift = workouts.reduce((max, workout) => {
+        const weight = Number(workout.weight);
+        return Number.isFinite(weight) ? Math.max(max, weight) : max;
+    }, 0);
+
+    return {
+        totalWorkouts,
+        totalDurationMinutes: Number(totalDurationMinutes.toFixed(2)),
+        totalHoursTrained,
+        totalHoursTrainedDisplay: formatDurationDisplay(totalDurationMinutes),
+        totalWeightLifted: Number(totalWeightLifted.toFixed(2)),
+        averageWorkoutDuration,
+        averageWorkoutDurationDisplay: formatDurationDisplay(totalWorkouts > 0 ? totalDurationMinutes / totalWorkouts : 0),
+        heaviestLift: Number(heaviestLift.toFixed(2))
+    };
+}
 
 
 // ==================================================
@@ -39,6 +106,317 @@ connection.connect((err) => {
 app.set('view engine', 'ejs');
 
 app.use(express.static('public'));
+
+const workoutHistoryScript = [
+    "document.addEventListener('DOMContentLoaded', () => {",
+    "    const pbNotificationElement = document.getElementById('pb-alert');",
+    "    const pbNotificationData = document.getElementById('pbNotificationData');",
+    "    const personalBestTableBody = document.getElementById('personalBestTableBody');",
+    "    const pbSearchInput = document.getElementById('pbSearchInput');",
+    "    const workoutExerciseSearch = document.getElementById('workoutExerciseSearch');",
+    "    const workoutDateStart = document.getElementById('workoutDateStart');",
+    "    const workoutDateEnd = document.getElementById('workoutDateEnd');",
+    "    const workoutHistoryTable = document.getElementById('workoutHistoryTable');",
+    "    const workoutHistoryBody = document.getElementById('workoutHistoryTableBody');",
+    "    const workoutSortSelect = document.getElementById('workoutSortSelect');",
+    "    const statValueElements = document.querySelectorAll('.stat-value');",
+    "    const deleteForms = document.querySelectorAll('.delete-workout-form');",
+    "    const deleteModalElement = document.getElementById('deleteWorkoutModal');",
+    "    const confirmDeleteButton = document.getElementById('confirmDeleteWorkoutBtn');",
+    "    const deleteModal = deleteModalElement ? new bootstrap.Modal(deleteModalElement) : null;",
+    "    let pendingDeleteForm = null;",
+    "",
+    "    // =========================",
+    "    // Isaac - Personal Best",
+    "    // =========================",
+    "",
+    "    const pbData = pbNotificationData",
+    "        ? JSON.parse(pbNotificationData.textContent || '{}')",
+    "        : null;",
+    "",
+    "    const normalizeText = (value) => String(value || '').toLowerCase().trim();",
+    "",
+    "    const formatDuration = (minutes) => {",
+    "        const totalMinutes = Number(minutes || 0);",
+    "        if (!Number.isFinite(totalMinutes) || totalMinutes <= 0) {",
+    "            return '0 min';",
+    "        }",
+    "",
+    "        const hours = Math.floor(totalMinutes / 60);",
+    "        const remainingMinutes = Math.round(totalMinutes % 60);",
+    "",
+    "        if (hours > 0 && remainingMinutes > 0) {",
+    "            return `${hours} h ${remainingMinutes} min`;",
+    "        }",
+    "",
+    "        if (hours > 0) {",
+    "            return `${hours} h`;",
+    "        }",
+    "",
+    "        return `${remainingMinutes} min`;",
+    "    };",
+    "",
+    "    const fadeAlert = () => {",
+    "        if (!pbNotificationElement) {",
+    "            return;",
+    "        }",
+    "",
+    "        setTimeout(() => {",
+    "            pbNotificationElement.classList.remove('show');",
+    "            pbNotificationElement.classList.add('fade');",
+    "",
+    "            setTimeout(() => {",
+    "                pbNotificationElement.style.display = 'none';",
+    "            }, 250);",
+    "        }, 4000);",
+    "    };",
+    "",
+    "    const scrollToPersonalBest = () => {",
+    "        if (!personalBestTableBody || !pbData || !pbData.isNewPB) {",
+    "            return;",
+    "        }",
+    "",
+    "        const personalBestCard = document.getElementById('personal-best-card');",
+    "",
+    "        if (personalBestCard) {",
+    "            setTimeout(() => {",
+    "                personalBestCard.scrollIntoView({",
+    "                    behavior: 'smooth',",
+    "                    block: 'start'",
+    "                });",
+    "            }, 150);",
+    "        }",
+    "    };",
+    "",
+    "    const highlightNewPB = () => {",
+    "        if (!personalBestTableBody || !pbData || !pbData.isNewPB) {",
+    "            return;",
+    "        }",
+    "",
+    "        const rows = personalBestTableBody.querySelectorAll('tr');",
+    "",
+    "        rows.forEach((row) => {",
+    "            const exerciseName = row.dataset.exerciseName;",
+    "",
+    "            if (exerciseName === pbData.exerciseName) {",
+    "                row.classList.add('table-success', 'fw-semibold');",
+    "",
+    "                setTimeout(() => {",
+    "                    row.classList.remove('table-success', 'fw-semibold');",
+    "                }, 4000);",
+    "            }",
+    "        });",
+    "    };",
+    "",
+    "    const animateNumber = (element) => {",
+    "        const targetValue = Number(element.dataset.target || 0);",
+    "        const decimals = Number(element.dataset.decimals || 0);",
+    "        const suffix = element.dataset.suffix || '';",
+    "        const formatType = element.dataset.format || 'number';",
+    "        const duration = 900;",
+    "        const startTime = performance.now();",
+    "",
+    "        const animate = (currentTime) => {",
+    "            const elapsed = currentTime - startTime;",
+    "            const progress = Math.min(elapsed / duration, 1);",
+    "            const currentValue = formatType === 'duration'",
+    "                ? Math.round(progress * targetValue)",
+    "                : Number((progress * targetValue).toFixed(decimals));",
+    "",
+    "            if (formatType === 'duration') {",
+    "                element.textContent = formatDuration(currentValue);",
+    "            } else {",
+    "                const displayValue = Number(currentValue).toLocaleString(undefined, {",
+    "                    minimumFractionDigits: decimals,",
+    "                    maximumFractionDigits: decimals",
+    "                });",
+    "",
+    "                element.textContent = `${displayValue}${suffix ? ` ${suffix}` : ''}`;",
+    "            }",
+    "",
+    "            if (progress < 1) {",
+    "                window.requestAnimationFrame(animate);",
+    "            } else if (formatType === 'duration') {",
+    "                element.textContent = formatDuration(targetValue);",
+    "            } else {",
+    "                const finalValue = Number(targetValue).toLocaleString(undefined, {",
+    "                    minimumFractionDigits: decimals,",
+    "                    maximumFractionDigits: decimals",
+    "                });",
+    "                element.textContent = `${finalValue}${suffix ? ` ${suffix}` : ''}`;",
+    "            }",
+    "        };",
+    "",
+    "        window.requestAnimationFrame(animate);",
+    "    };",
+    "",
+    "    const initStatAnimation = () => {",
+    "        if (!statValueElements || statValueElements.length === 0) {",
+    "            return;",
+    "        }",
+    "",
+    "        statValueElements.forEach((element) => {",
+    "            animateNumber(element);",
+    "        });",
+    "    };",
+    "",
+    "    // =========================",
+    "    // Isaac - Personal Best",
+    "    // =========================",
+    "",
+    "    const filterPersonalBestList = () => {",
+    "        if (!personalBestTableBody) {",
+    "            return;",
+    "        }",
+    "",
+    "        const query = normalizeText(pbSearchInput.value);",
+    "        const rows = personalBestTableBody.querySelectorAll('tr');",
+    "",
+    "        rows.forEach((row) => {",
+    "            const exerciseName = normalizeText(row.dataset.exerciseName || '');",
+    "            const isVisible = exerciseName.includes(query);",
+    "            row.style.display = isVisible ? '' : 'none';",
+    "        });",
+    "    };",
+    "",
+    "    const parseDateValue = (input) => {",
+    "        if (!input) {",
+    "            return null;",
+    "        }",
+    "",
+    "        const parsed = new Date(`${input}T00:00:00`);",
+    "        return Number.isNaN(parsed.getTime()) ? null : parsed;",
+    "    };",
+    "",
+    "    // =========================",
+    "    // Isaac - Workout Statistics",
+    "    // =========================",
+    "",
+    "    const filterWorkoutHistory = () => {",
+    "        if (!workoutHistoryBody || !workoutHistoryTable) {",
+    "            return;",
+    "        }",
+    "",
+    "        const searchQuery = normalizeText(workoutExerciseSearch.value);",
+    "        const startDate = parseDateValue(workoutDateStart.value);",
+    "        const endDate = parseDateValue(workoutDateEnd.value);",
+    "        const sortValue = workoutSortSelect ? workoutSortSelect.value : 'newest';",
+    "",
+    "        const rows = Array.from(workoutHistoryBody.querySelectorAll('tr'));",
+    "        const filteredRows = rows.filter((row) => {",
+    "            const exerciseName = normalizeText(row.dataset.exercise || '');",
+    "            const workoutDate = parseDateValue(row.dataset.date);",
+    "",
+    "            let matchesExercise = true;",
+    "            let matchesDate = true;",
+    "",
+    "            if (searchQuery) {",
+    "                matchesExercise = exerciseName.includes(searchQuery);",
+    "            }",
+    "",
+    "            if (startDate && workoutDate) {",
+    "                matchesDate = workoutDate >= startDate;",
+    "            }",
+    "",
+    "            if (endDate && workoutDate) {",
+    "                matchesDate = matchesDate && workoutDate <= endDate;",
+    "            }",
+    "",
+    "            return matchesExercise && matchesDate;",
+    "        });",
+    "",
+    "        const sortedRows = filteredRows.sort((left, right) => {",
+    "            const leftWeight = Number(left.dataset.weight || 0);",
+    "            const rightWeight = Number(right.dataset.weight || 0);",
+    "",
+    "            if (sortValue === 'weight-asc') {",
+    "                return leftWeight - rightWeight;",
+    "            }",
+    "",
+    "            if (sortValue === 'weight-desc') {",
+    "                return rightWeight - leftWeight;",
+    "            }",
+    "",
+    "            const leftDate = Date.parse(left.dataset.date || '');",
+    "            const rightDate = Date.parse(right.dataset.date || '');",
+    "",
+    "            if (sortValue === 'oldest') {",
+    "                return leftDate - rightDate;",
+    "            }",
+    "",
+    "            return rightDate - leftDate;",
+    "        });",
+    "",
+    "        const fragment = document.createDocumentFragment();",
+    "        rows.forEach((row) => {",
+    "            row.style.display = 'none';",
+    "        });",
+    "",
+    "        sortedRows.forEach((row) => {",
+    "            row.style.display = '';",
+    "            fragment.appendChild(row);",
+    "        });",
+    "",
+    "        workoutHistoryBody.appendChild(fragment);",
+    "    };",
+    "",
+    "    if (pbNotificationElement) {",
+    "        fadeAlert();",
+    "        scrollToPersonalBest();",
+    "        highlightNewPB();",
+    "    }",
+    "",
+    "    initStatAnimation();",
+    "    filterWorkoutHistory();",
+    "",
+    "    if (pbSearchInput) {",
+    "        pbSearchInput.addEventListener('input', filterPersonalBestList);",
+    "    }",
+    "",
+    "    if (workoutExerciseSearch) {",
+    "        workoutExerciseSearch.addEventListener('input', filterWorkoutHistory);",
+    "    }",
+    "",
+    "    if (workoutDateStart) {",
+    "        workoutDateStart.addEventListener('change', filterWorkoutHistory);",
+    "    }",
+    "",
+    "    if (workoutDateEnd) {",
+    "        workoutDateEnd.addEventListener('change', filterWorkoutHistory);",
+    "    }",
+    "",
+    "    if (workoutSortSelect) {",
+    "        workoutSortSelect.addEventListener('change', filterWorkoutHistory);",
+    "    }",
+    "",
+    "    deleteForms.forEach((form) => {",
+    "        const deleteButton = form.querySelector('button[type=\"submit\"]');",
+    "",
+    "        if (!deleteButton || !deleteModal) {",
+    "            return;",
+    "        }",
+    "",
+    "        deleteButton.addEventListener('click', (event) => {",
+    "            event.preventDefault();",
+    "            pendingDeleteForm = form;",
+    "            deleteModal.show();",
+    "        });",
+    "    });",
+    "",
+    "    if (confirmDeleteButton) {",
+    "        confirmDeleteButton.addEventListener('click', () => {",
+    "            if (pendingDeleteForm) {",
+    "                pendingDeleteForm.submit();",
+    "            }",
+    "        });",
+    "    }",
+    "});"
+].join('\n');
+
+app.get('/js/workoutHistory.js', (req, res) => {
+    res.type('application/javascript');
+    res.send(workoutHistoryScript);
+});
 
 app.use(express.urlencoded({
     extended: false
@@ -419,16 +797,21 @@ app.post('/login', (req, res) => {
         return res.redirect('/login');
     }
 
+    const passwordSha256 = crypto
+        .createHash('sha256')
+        .update(password)
+        .digest('hex');
+
     const sql = `
         SELECT *
         FROM users
         WHERE email = ?
-        AND password = SHA1(?)
+        AND password = ?
     `;
 
     connection.query(
         sql,
-        [email, password],
+        [email, passwordSha256],
         (error, results) => {
             if (error) {
                 console.error(
@@ -456,11 +839,6 @@ app.post('/login', (req, res) => {
             const user = results[0];
 
             req.session.user = user;
-
-            req.flash(
-                'success',
-                'Login successful.'
-            );
 
             res.redirect('/workoutshistory');
         }
@@ -501,22 +879,46 @@ app.get(
         const userId =
             req.session.user.id;
 
-        const sql = `
+        const workoutSql = `
             SELECT *
-            FROM workouts 
+            FROM workouts
             WHERE user_id = ?
             ORDER BY workout_date DESC,
             workout_id DESC
         `;
 
+        // =========================
+        // Isaac - Personal Best
+        // =========================
+
+        const personalBestSql = `
+            SELECT
+                pb.exercise_name,
+                pb.best_weight,
+                MIN(w.workout_date) AS date_achieved
+            FROM workouts w
+            INNER JOIN (
+                SELECT
+                    exercise_name,
+                    MAX(weight) AS best_weight
+                FROM workouts
+                WHERE user_id = ?
+                GROUP BY exercise_name
+            ) pb ON w.exercise_name = pb.exercise_name
+            AND w.weight = pb.best_weight
+            WHERE w.user_id = ?
+            GROUP BY pb.exercise_name, pb.best_weight
+            ORDER BY pb.exercise_name ASC
+        `;
+
         connection.query(
-            sql,
+            workoutSql,
             [userId],
-            (error, results) => {
-                if (error) {
+            (workoutError, workoutResults) => {
+                if (workoutError) {
                     console.error(
                         'Error retrieving workouts:',
-                        error
+                        workoutError
                     );
 
                     return res.send(
@@ -524,9 +926,45 @@ app.get(
                     );
                 }
 
-                res.render('workoutshistory', {
-                    workouts: results
-                });
+                connection.query(
+                    personalBestSql,
+                    [userId, userId],
+                    (personalBestError, personalBestResults) => {
+                        if (personalBestError) {
+                            console.error(
+                                'Error retrieving personal best:',
+                                personalBestError
+                            );
+
+                            return res.send(
+                                'Error retrieving workout statistics.'
+                            );
+                        }
+
+                        const stats = getWorkoutSummary(workoutResults);
+                        const pbFlash = req.flash('pbNotification');
+                        let pbNotification = null;
+
+                        if (pbFlash && pbFlash.length > 0) {
+                            try {
+                                pbNotification = JSON.parse(pbFlash[0]);
+                            } catch (parseError) {
+                                console.error(
+                                    'Error parsing PB notification:',
+                                    parseError
+                                );
+                            }
+                        }
+
+                        res.render('workoutshistory', {
+                            workouts: workoutResults,
+                            stats: stats,
+                            personalBest: personalBestResults,
+                            pbNotification: pbNotification,
+                            hasWorkoutData: workoutResults.length > 0
+                        });
+                    }
+                );
             }
         );
     }
@@ -573,7 +1011,7 @@ app.post(
             req.body.repetitions;
 
         const weight =
-            req.body.weight;
+            Number(req.body.weight);
 
         const duration =
             req.body.duration;
@@ -581,38 +1019,25 @@ app.post(
         const workoutDate =
             req.body.workout_date;
 
-        const sql = `
-            INSERT INTO workouts
-            (
-                user_id,
-                exercise_name,
-                sets,
-                repetitions,
-                weight,
-                duration,
-                workout_date
-            )
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+        // =========================
+        // Isaac - Personal Best
+        // =========================
+
+        const pbSql = `
+            SELECT MAX(weight) AS previous_pb
+            FROM workouts
+            WHERE user_id = ?
+            AND exercise_name = ?
         `;
 
-        const values = [
-            userId,
-            exerciseName,
-            sets,
-            repetitions,
-            weight,
-            duration,
-            workoutDate
-        ];
-
         connection.query(
-            sql,
-            values,
-            (error) => {
-                if (error) {
+            pbSql,
+            [userId, exerciseName],
+            (pbError, pbResults) => {
+                if (pbError) {
                     console.error(
-                        'Error adding workout:',
-                        error
+                        'Error checking previous PB:',
+                        pbError
                     );
 
                     req.flash(
@@ -630,12 +1055,90 @@ app.post(
                     );
                 }
 
-                req.flash(
-                    'success',
-                    'Workout added successfully.'
-                );
+                const previousPB =
+                    pbResults[0].previous_pb
+                        ? Number(pbResults[0].previous_pb)
+                        : 0;
 
-                res.redirect('/workoutshistory');
+                const isNewPB =
+                    weight > previousPB;
+
+                const sql = `
+                    INSERT INTO workouts
+                    (
+                        user_id,
+                        exercise_name,
+                        sets,
+                        repetitions,
+                        weight,
+                        duration,
+                        workout_date
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                `;
+
+                const values = [
+                    userId,
+                    exerciseName,
+                    sets,
+                    repetitions,
+                    weight,
+                    duration,
+                    workoutDate
+                ];
+
+                connection.query(
+                    sql,
+                    values,
+                    (error) => {
+                        if (error) {
+                            console.error(
+                                'Error adding workout:',
+                                error
+                            );
+
+                            req.flash(
+                                'error',
+                                'Unable to add workout.'
+                            );
+
+                            req.flash(
+                                'formData',
+                                req.body
+                            );
+
+                            return res.redirect(
+                                '/addWorkout'
+                            );
+                        }
+
+                        if (isNewPB) {
+                            const improvementKg = Number((weight - previousPB).toFixed(2));
+                            const improvementPct = previousPB > 0
+                                ? Number(((improvementKg / previousPB) * 100).toFixed(1))
+                                : null;
+
+                            req.flash(
+                                'pbNotification',
+                                JSON.stringify({
+                                    exerciseName,
+                                    oldPB: previousPB,
+                                    newPB: weight,
+                                    improvementKg,
+                                    improvementPct,
+                                    isNewPB: true
+                                })
+                            );
+                        }
+
+                        req.flash(
+                            'success',
+                            'Workout added successfully.'
+                        );
+
+                        res.redirect('/workoutshistory');
+                    }
+                );
             }
         );
     }
@@ -723,7 +1226,7 @@ app.post(
             req.body.repetitions;
 
         const weight =
-            req.body.weight;
+            Number(req.body.weight);
 
         const duration =
             req.body.duration;
@@ -731,37 +1234,26 @@ app.post(
         const workoutDate =
             req.body.workout_date;
 
-        const sql = `
-            UPDATE workouts
-            SET exercise_name = ?,
-                sets = ?,
-                repetitions = ?,
-                weight = ?,
-                duration = ?,
-                workout_date = ?
-            WHERE workout_id = ?
-            AND user_id = ?
+        // =========================
+        // Isaac - Personal Best
+        // =========================
+
+        const pbSql = `
+            SELECT MAX(weight) AS previous_pb
+            FROM workouts
+            WHERE user_id = ?
+            AND exercise_name = ?
+            AND workout_id != ?
         `;
 
-        const values = [
-            exerciseName,
-            sets,
-            repetitions,
-            weight,
-            duration,
-            workoutDate,
-            workoutId,
-            userId
-        ];
-
         connection.query(
-            sql,
-            values,
-            (error, results) => {
-                if (error) {
+            pbSql,
+            [userId, exerciseName, workoutId],
+            (pbError, pbResults) => {
+                if (pbError) {
                     console.error(
-                        'Error updating workout:',
-                        error
+                        'Error checking previous PB:',
+                        pbError
                     );
 
                     req.flash(
@@ -774,20 +1266,92 @@ app.post(
                     );
                 }
 
-                if (
-                    results.affectedRows === 0
-                ) {
-                    return res.send(
-                        'Workout not found.'
-                    );
-                }
+                const previousPB =
+                    pbResults[0].previous_pb
+                        ? Number(pbResults[0].previous_pb)
+                        : 0;
 
-                req.flash(
-                    'success',
-                    'Workout updated successfully.'
+                const isNewPB =
+                    weight > previousPB;
+
+                const sql = `
+                    UPDATE workouts
+                    SET exercise_name = ?,
+                        sets = ?,
+                        repetitions = ?,
+                        weight = ?,
+                        duration = ?,
+                        workout_date = ?
+                    WHERE workout_id = ?
+                    AND user_id = ?
+                `;
+
+                const values = [
+                    exerciseName,
+                    sets,
+                    repetitions,
+                    weight,
+                    duration,
+                    workoutDate,
+                    workoutId,
+                    userId
+                ];
+
+                connection.query(
+                    sql,
+                    values,
+                    (error, results) => {
+                        if (error) {
+                            console.error(
+                                'Error updating workout:',
+                                error
+                            );
+
+                            req.flash(
+                                'error',
+                                'Unable to update workout.'
+                            );
+
+                            return res.redirect(
+                                '/editWorkout/' + workoutId
+                            );
+                        }
+
+                        if (
+                            results.affectedRows === 0
+                        ) {
+                            return res.send(
+                                'Workout not found.'
+                            );
+                        }
+
+                        if (isNewPB) {
+                            const improvementKg = Number((weight - previousPB).toFixed(2));
+                            const improvementPct = previousPB > 0
+                                ? Number(((improvementKg / previousPB) * 100).toFixed(1))
+                                : null;
+
+                            req.flash(
+                                'pbNotification',
+                                JSON.stringify({
+                                    exerciseName,
+                                    oldPB: previousPB,
+                                    newPB: weight,
+                                    improvementKg,
+                                    improvementPct,
+                                    isNewPB: true
+                                })
+                            );
+                        }
+
+                        req.flash(
+                            'success',
+                            'Workout updated successfully.'
+                        );
+
+                        res.redirect('/workoutshistory');
+                    }
                 );
-
-                res.redirect('/workoutshistory');
             }
         );
     }
