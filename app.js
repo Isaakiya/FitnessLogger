@@ -6,7 +6,6 @@ const express = require('express');
 const mysql = require('mysql2');
 const session = require('express-session');
 const flash = require('connect-flash');
-const crypto = require('crypto');
 
 const app = express();
 
@@ -782,11 +781,8 @@ app.get('/login', (req, res) => {
 // ==================================================
 
 app.post('/login', (req, res) => {
-    const email =
-        req.body.email;
-
-    const password =
-        req.body.password;
+    const email = req.body.email;
+    const password = req.body.password;
 
     if (!email || !password) {
         req.flash(
@@ -797,21 +793,16 @@ app.post('/login', (req, res) => {
         return res.redirect('/login');
     }
 
-    const passwordSha256 = crypto
-        .createHash('sha256')
-        .update(password)
-        .digest('hex');
-
     const sql = `
         SELECT *
         FROM users
         WHERE email = ?
-        AND password = ?
+        AND password = SHA2(?, 256)
     `;
 
     connection.query(
         sql,
-        [email, passwordSha256],
+        [email, password],
         (error, results) => {
             if (error) {
                 console.error(
@@ -844,7 +835,6 @@ app.post('/login', (req, res) => {
         }
     );
 });
-
 
 // ==================================================
 // 15. LOGOUT
