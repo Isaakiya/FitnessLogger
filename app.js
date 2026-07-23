@@ -1941,6 +1941,131 @@ app.post(
 // Goals - END
 // =========================
 
+
+// =========================
+// Body Progress Tracker - Rayyan
+// =========================
+
+// Calculator pages - Rayyan
+app.get('/BMI', (req, res) => {
+    res.render('BMI');
+});
+
+app.get('/bodyFat', (req, res) => {
+    res.render('bodyFat');
+});
+
+// Body Progress Tracker page - Rayyan
+app.get("/bodyProgress", checkAuthenticated, (req, res) => {
+    const userId = req.session.user.id ?? req.session.user.user_id;
+
+    if (!userId) {
+        req.flash('error', 'Please log in first.');
+        return res.redirect('/login');
+    }
+
+    const sql = `
+        SELECT *
+        FROM body_progress
+        WHERE user_id = ?
+        ORDER BY progress_date DESC
+    `;
+
+    connection.query(sql, [userId], (err, results) => {
+        if (err) {
+            console.error('Error retrieving body progress:', err);
+            req.flash('error', 'Unable to load body progress.');
+            return res.redirect('/workoutshistory');
+        }
+
+        res.render("bodyProgress", {
+            progress: results || []
+        });
+    });
+});
+
+app.post("/bodyProgress/add", checkAuthenticated, (req, res) => {
+    const userId = req.session.user.id ?? req.session.user.user_id;
+    const { weight, bmi, body_fat } = req.body;
+
+    if (!userId) {
+        req.flash('error', 'Please log in first.');
+        return res.redirect('/login');
+    }
+
+    const sql = `
+        INSERT INTO body_progress(user_id, weight, bmi, body_fat)
+        VALUES (?, ?, ?, ?)
+    `;
+
+    connection.query(sql, [userId, weight, bmi, body_fat], (err) => {
+        if (err) {
+            console.error('Error adding body progress record:', err);
+            req.flash('error', 'Unable to save body progress record.');
+            return res.redirect('/bodyProgress');
+        }
+
+        res.redirect("/bodyProgress");
+    });
+});
+
+// BMI Result page
+app.post("/bmiCalculate", checkAuthenticated, (req, res) => {
+
+    const weight = parseFloat(req.body.weight);
+    const height = parseFloat(req.body.height);
+
+    const bmi = weight / (height * height);
+
+    res.render("bmiCalculate", {
+        weight,
+        height,
+        bmi: bmi.toFixed(2)
+    });
+
+});
+
+// Body Fat Result page
+app.post("/bodyFatCalc", checkAuthenticated, (req, res) => {
+
+    const gender = req.body.gender;
+    const age = parseInt(req.body.age);
+
+    const weight = parseFloat(req.body.weight);
+    const height = parseFloat(req.body.height);
+
+    // Calculate BMI first
+    const bmi = weight / (height * height);
+
+    let bodyFat;
+
+    if (gender === "male") {
+        bodyFat = (1.20 * bmi) + (0.23 * age) - 16.2;
+    } else if (gender === "female") {
+        bodyFat = (1.20 * bmi) + (0.23 * age) - 5.4;
+    } else {
+        bodyFat = null; // Invalid gender
+    }
+
+    res.render("bodyFatCalc", {
+
+        gender,
+        age,
+        weight,
+        height,
+
+        bmi: bmi.toFixed(2),
+        body_fat: bodyFat.toFixed(2)
+
+    });
+
+});
+
+// =========================
+// Body Progress Tracker - END
+// =========================
+
+
 // ==================================================
 // 23. PAGE NOT FOUND
 // ==================================================
